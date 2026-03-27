@@ -1,0 +1,29 @@
+[Unit]
+Description=AI Research Agent - Continuous AI web scanner with Telegram integration
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ai-research-agent
+ExecStart=/opt/ai-research-agent/venv/bin/python agent.py
+Restart=always
+RestartSec=30
+StandardOutput=journal
+StandardError=journal
+
+# Environment
+EnvironmentFile=/opt/ai-research-agent/.env
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/ai-research-agent/data /opt/ai-research-agent/logs
+
+# Resource limits
+MemoryMax=512M
+CPUQuota=50%
+
+[Install]
+WantedBy=multi-user.target
