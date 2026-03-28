@@ -36,6 +36,13 @@ RESEARCH_INTERVAL_MINUTES = int(os.getenv("RESEARCH_INTERVAL_MINUTES", "60"))
 TOPICS_PER_CYCLE = int(os.getenv("TOPICS_PER_CYCLE", "5"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 
+# Digest settings
+DAILY_DIGEST_HOUR = int(os.getenv("DAILY_DIGEST_HOUR", "9"))  # Hour in UTC to send daily digest
+WEEKLY_DIGEST_DAY = int(os.getenv("WEEKLY_DIGEST_DAY", "0"))  # 0=Monday, 6=Sunday
+
+# Health monitoring
+HEALTH_ALERT_HOURS = int(os.getenv("HEALTH_ALERT_HOURS", "3"))  # Alert if no scan in N hours
+
 # Database
 DB_PATH = os.path.join(os.path.dirname(__file__), "data", "agent.db")
 
@@ -55,6 +62,16 @@ RESEARCH_TOPICS = [
     "open source AI projects trending on GitHub",
 ]
 
+# Categories for subscription filtering
+CATEGORIES = {
+    "apps": ["web app", "mobile app", "saas", "platform", "app builder"],
+    "models": ["model release", "llm", "gpt", "claude", "gemini", "open source model", "fine-tune"],
+    "coding": ["coding assistant", "developer tool", "ide", "copilot", "code generation"],
+    "automation": ["automation", "workflow", "agent", "agentic", "no-code", "low-code"],
+    "image_video": ["image generation", "video generation", "diffusion", "stable diffusion", "midjourney", "dall-e"],
+    "open_source": ["open source", "github", "hugging face", "trending repo"],
+}
+
 # RSS feeds to monitor
 RSS_FEEDS = [
     "https://techcrunch.com/category/artificial-intelligence/feed/",
@@ -63,6 +80,10 @@ RSS_FEEDS = [
     "https://www.producthunt.com/feed",
     "https://aitools.fyi/rss",
 ]
+
+# GitHub trending URL for scraping
+GITHUB_TRENDING_URL = "https://github.com/trending?since=daily"
+GITHUB_TRENDING_ML_URL = "https://github.com/trending/python?since=daily"
 
 # Search engines to rotate through
 SEARCH_URLS = [
