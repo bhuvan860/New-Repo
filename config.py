@@ -31,6 +31,9 @@ TELEGRAM_CHAT_IDS = [
     if cid.strip()
 ]
 
+# Firecrawl
+FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")
+
 # Research settings
 RESEARCH_INTERVAL_MINUTES = int(os.getenv("RESEARCH_INTERVAL_MINUTES", "60"))
 TOPICS_PER_CYCLE = int(os.getenv("TOPICS_PER_CYCLE", "5"))

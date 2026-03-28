@@ -1,4 +1,4 @@
-"""Web research engine — scrapes, parses RSS, and uses LLM to summarize findings."""
+"""Web research engine — uses Firecrawl for search/scrape, parses RSS, and uses LLM to summarize findings."""
 
 import asyncio
 import logging
@@ -11,11 +11,16 @@ import feedparser
 from bs4 import BeautifulSoup
 
 try:
+    from firecrawl import FirecrawlApp
+except ImportError:
+    FirecrawlApp = None
+
+try:
     import trafilatura
 except ImportError:
     trafilatura = None
 
-from config import RSS_FEEDS, SEARCH_URLS, RESEARCH_TOPICS, TOPICS_PER_CYCLE
+from config import FIRECRAWL_API_KEY, RSS_FEEDS, SEARCH_URLS, RESEARCH_TOPICS, TOPICS_PER_CYCLE
 from llm_client import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -34,6 +39,12 @@ class Researcher:
     def __init__(self, llm: LLMClient):
         self.llm = llm
         self._session: aiohttp.ClientSession | None = None
+        self._firecrawl: FirecrawlApp | None = None
+        if FirecrawlApp and FIRECRAWL_API_KEY:
+            self._firecrawl = FirecrawlApp(api_key=FIRECRAWL_API_KEY)
+            logger.info("Firecrawl initialized — using as primary search/scrape engine")
+        else:
+            logger.warning("Firecrawl not available — falling back to basic web scraping")
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
@@ -69,10 +80,66 @@ class Researcher:
         text = soup.get_text(separator="\n", strip=True)
         return text[:4000]
 
-    # ── Search Engine Scraping ────────────────────────────────────
+    # ── Firecrawl Search & Scrape ────────────────────────────────
 
-    async def _search_web(self, query: str, max_results: int = 5) -> list[dict]:
-        """Search via DuckDuckGo HTML and extract result links."""
+    async def _firecrawl_search(self, query: str, max_results: int = 5) -> list[dict]:
+        """Search using Firecrawl and return results with markdown content."""
+        if not self._firecrawl:
+            return []
+
+        try:
+            response = await asyncio.to_thread(
+                self._firecrawl.search,
+                query,
+                params={"limit": max_results, "scrapeOptions": {"formats": ["markdown"]}},
+            )
+
+            results = []
+            items = response.get("data", []) if isinstance(response, dict) else response
+            for item in items:
+                if isinstance(item, dict):
+                    results.append({
+                        "title": item.get("title", item.get("metadata", {}).get("title", "")),
+                        "url": item.get("url", ""),
+                        "content_snippet": item.get("markdown", item.get("content", ""))[:2000],
+                    })
+                else:
+                    results.append({
+                        "title": getattr(item, "title", "") or getattr(item, "metadata", {}).get("title", ""),
+                        "url": getattr(item, "url", ""),
+                        "content_snippet": (getattr(item, "markdown", "") or getattr(item, "content", ""))[:2000],
+                    })
+            logger.info("Firecrawl search returned %d results for: %s", len(results), query)
+            return results
+
+        except Exception as e:
+            logger.warning("Firecrawl search failed for '%s': %s", query, e)
+            return []
+
+    async def _firecrawl_scrape(self, url: str) -> str:
+        """Scrape a single URL using Firecrawl and return markdown content."""
+        if not self._firecrawl:
+            return ""
+
+        try:
+            response = await asyncio.to_thread(
+                self._firecrawl.scrape_url,
+                url,
+                params={"formats": ["markdown"]},
+            )
+
+            if isinstance(response, dict):
+                return (response.get("markdown", "") or response.get("content", ""))[:4000]
+            return (getattr(response, "markdown", "") or getattr(response, "content", ""))[:4000]
+
+        except Exception as e:
+            logger.debug("Firecrawl scrape failed for %s: %s", url, e)
+            return ""
+
+    # ── Search Engine Scraping (fallback) ─────────────────────────
+
+    async def _search_web_fallback(self, query: str, max_results: int = 5) -> list[dict]:
+        """Fallback: search via DuckDuckGo/Brave HTML scraping."""
         results = []
         search_url = random.choice(SEARCH_URLS).format(quote_plus(query))
 
@@ -82,14 +149,12 @@ class Researcher:
 
         soup = BeautifulSoup(html, "html.parser")
 
-        # DuckDuckGo HTML results
         for link_tag in soup.select("a.result__a")[:max_results]:
             title = link_tag.get_text(strip=True)
             href = link_tag.get("href", "")
             if href and title:
                 results.append({"title": title, "url": href})
 
-        # Brave search results fallback
         if not results:
             for item in soup.select("div.snippet")[:max_results]:
                 a_tag = item.find("a")
@@ -100,6 +165,16 @@ class Researcher:
                     })
 
         return results
+
+    async def _search_web(self, query: str, max_results: int = 5) -> list[dict]:
+        """Search the web — uses Firecrawl if available, otherwise falls back to scraping."""
+        if self._firecrawl:
+            results = await self._firecrawl_search(query, max_results)
+            if results:
+                return results
+            logger.info("Firecrawl returned no results, falling back to scraping")
+
+        return await self._search_web_fallback(query, max_results)
 
     # ── RSS Feed Parsing ──────────────────────────────────────────
 
@@ -142,12 +217,19 @@ class Researcher:
         detailed = []
 
         for result in search_results[:3]:
-            html = await self._fetch_url(result["url"])
-            if html:
-                text = await self._extract_text(html, result["url"])
-                result["content_snippet"] = text[:2000]
+            # Firecrawl search already includes content — skip re-scraping
+            if result.get("content_snippet"):
+                detailed.append(result)
+                continue
+
+            # Fallback: scrape with Firecrawl or basic HTTP
+            if self._firecrawl:
+                text = await self._firecrawl_scrape(result["url"])
             else:
-                result["content_snippet"] = ""
+                html = await self._fetch_url(result["url"])
+                text = await self._extract_text(html, result["url"]) if html else ""
+
+            result["content_snippet"] = text[:2000]
             detailed.append(result)
             await asyncio.sleep(1)  # Be polite to servers
 
